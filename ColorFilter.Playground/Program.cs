@@ -3,24 +3,41 @@
 var configService = new ConfigService();
 AppConfig config = configService.Load();
 
-Console.WriteLine($"Config loaded from: {configService.ConfigFilePath}");
-Console.WriteLine($"Configured profiles: {string.Join(", ", config.Profiles.Keys)}");
+// Optional quick test profile using Windows Notepad
+config.Profiles["Notepad Test"] = new ColorProfile
+{
+    ProcessName = "notepad.exe",
+    Brightness = 50,
+    Contrast = 50,
+    Gamma = 1.40,
+    Vibrance = 85,
+    Hue = 0
+};
 
 using var displayService = new DisplayService();
-Console.WriteLine($"NVAPI status: {displayService.IsNvidiaAvailable} (Displays: {displayService.NvidiaDisplayCount})");
+using var watcher = new ForegroundWindowWatcher();
+using var engine = new ColorEngineService(config, displayService, watcher);
 
-Console.WriteLine("\nPress ENTER to apply CS2 profile...");
-Console.ReadLine();
-
-if (config.Profiles.TryGetValue("Counter-Strike 2", out var cs2Profile))
+watcher.ForegroundProcessChanged += exe =>
 {
-    displayService.ApplyGameProfile("Counter-Strike 2", cs2Profile);
-    Console.WriteLine($"Active profile: {displayService.ActiveProfileName}");
-}
+    Console.WriteLine($"[Focus Event] Active window executable: {exe ?? "Unknown"}");
+};
 
-Console.WriteLine("Press ENTER to restore Normal profile...");
-Console.ReadLine();
+engine.ProfileStateChanged += (isGame, profileName) =>
+{
+    if (isGame)
+        Console.ForegroundColor = ConsoleColor.Green;
+    else
+        Console.ResetColor();
 
-displayService.ApplyNormalProfile(config.NormalProfile);
-Console.WriteLine("Normal profile restored. Press ENTER to exit.");
+    Console.WriteLine(isGame
+        ? $"[ColorEngine] GAME PROFILE ACTIVE -> {profileName}"
+        : "[ColorEngine] NORMAL PROFILE RESTORED");
+    Console.ResetColor();
+};
+
+engine.Start();
+
+Console.WriteLine("Engine running at 0% CPU! Open Notepad (or a configured game) and Alt+Tab to test.");
+Console.WriteLine("Press ENTER to stop and exit...");
 Console.ReadLine();
