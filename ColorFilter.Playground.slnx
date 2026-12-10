@@ -1,3 +1,4 @@
 <Solution>
+  <Project Path="ColorFilter.App/ColorFilter.App.csproj" Id="271deeb4-5cf2-4afe-ab08-96884645c857" />
   <Project Path="ColorFilter.Playground/ColorFilter.Playground.csproj" />
 </Solution>
