@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using ColorFilter.App.ViewModels;
 
 namespace ColorFilter.App;
 
@@ -25,9 +26,11 @@ public partial class App : Application
     private ColorEngineService _engine = null!;
 
     private TaskbarIcon? _trayIcon;
-    private System.Drawing.Icon? _normalIcon;
-    private System.Drawing.Icon? _activeIcon;
+    private byte[]? _normalIconBytes;
+    private byte[]? _activeIconBytes;
     private MainWindow? _mainWindow;
+    private MainViewModel? _mainViewModel;
+    private bool _isCleanedUp;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -117,14 +120,14 @@ public partial class App : Application
         contextMenu.Items.Add(new Separator());
         contextMenu.Items.Add(exitItem);
 
-        // Pre-generate and cache both tray icons once at startup
-        _normalIcon = CreateStatusIcon(isGameActive: false);
-        _activeIcon = CreateStatusIcon(isGameActive: true);
+        // Pre-generate and cache raw ICO bytes once at startup
+        _normalIconBytes = CreateStatusIconBytes(isGameActive: false);
+        _activeIconBytes = CreateStatusIconBytes(isGameActive: true);
 
         _trayIcon = new TaskbarIcon
         {
             ToolTipText = "ColorFilter - Normal",
-            Icon = _normalIcon,
+            Icon = CreateIconFromBytes(_normalIconBytes),
             ContextMenu = contextMenu
         };
 
@@ -138,14 +141,26 @@ public partial class App : Application
         {
             if (_trayIcon == null) return;
 
-            _trayIcon.Icon = isGameActive ? _activeIcon : _normalIcon;
+            // Pass a fresh Icon instance because TaskbarIcon disposes the previous one automatically
+            byte[]? iconBytes = isGameActive ? _activeIconBytes : _normalIconBytes;
+            if (iconBytes != null)
+            {
+                _trayIcon.Icon = CreateIconFromBytes(iconBytes);
+            }
+
             _trayIcon.ToolTipText = isGameActive
                 ? $"ColorFilter - Active: {profileName}"
                 : "ColorFilter - Normal";
         });
     }
 
-    private static System.Drawing.Icon CreateStatusIcon(bool isGameActive)
+    private static System.Drawing.Icon CreateIconFromBytes(byte[] icoBytes)
+    {
+        using var stream = new MemoryStream(icoBytes);
+        return new System.Drawing.Icon(stream);
+    }
+
+    private static byte[] CreateStatusIconBytes(bool isGameActive)
     {
         const int size = 32;
 
@@ -193,20 +208,19 @@ public partial class App : Application
             writer.Write(pngBytes);
         }
 
-        icoStream.Position = 0;
-        return new System.Drawing.Icon(icoStream);
+        return icoStream.ToArray();
     }
 
     public void ShowMainWindow()
     {
         if (_mainWindow == null)
         {
-            _mainWindow = new MainWindow();
+            _mainViewModel ??= new MainViewModel(_config, _configService, _displayService, _engine);
+            _mainWindow = new MainWindow(_mainViewModel);
             _mainWindow.Closing += (_, args) =>
             {
                 if (_config.MinimizeToTray)
                 {
-                    // Hide window instead of closing the application
                     args.Cancel = true;
                     _mainWindow.Hide();
                 }
@@ -243,6 +257,9 @@ public partial class App : Application
 
     private void CleanupAndRestoreDisplay()
     {
+        if (_isCleanedUp) return;
+        _isCleanedUp = true;
+
         SystemEvents.SessionEnding -= OnSessionEnding;
 
         _ipcCts?.Cancel();
@@ -253,14 +270,16 @@ public partial class App : Application
         _trayIcon?.Dispose();
         _trayIcon = null;
 
-        _normalIcon?.Dispose();
-        _normalIcon = null;
-
-        _activeIcon?.Dispose();
-        _activeIcon = null;
-
         _showWindowEvent?.Dispose();
-        _instanceMutex?.ReleaseMutex();
+
+        try
+        {
+            _instanceMutex?.ReleaseMutex();
+        }
+        catch (ApplicationException)
+        {
+            // Safe to ignore if cleanup is invoked from a non-owner thread
+        }
         _instanceMutex?.Dispose();
     }
 }

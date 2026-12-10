@@ -10,9 +10,24 @@ public sealed class ColorEngineService : IDisposable
     private CancellationTokenSource? _reapplyCts;
     private bool _manualOverride;
 
+    public bool IsGameProfileActive => _displayService.IsGameProfileActive;
+    public string? ActiveProfileName => _displayService.ActiveProfileName;
+
     /// <summary>
-    /// Raised whenever the active color profile changes (e.g., to update UI or Tray icon).
+    /// Re-applies the profile immediately if it is currently active (used for live slider adjustments).
     /// </summary>
+    public void RefreshIfActive(string profileName)
+    {
+        lock (_stateLock)
+        {
+            if (_displayService.IsGameProfileActive &&
+                string.Equals(_displayService.ActiveProfileName, profileName, StringComparison.OrdinalIgnoreCase) &&
+                _config.Profiles.TryGetValue(profileName, out var profile))
+            {
+                _displayService.ApplyGameProfile(profileName, profile);
+            }
+        }
+    }
     public event Action<bool, string?>? ProfileStateChanged;
 
     public ColorEngineService(
