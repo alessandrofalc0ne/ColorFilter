@@ -6,7 +6,6 @@ public sealed class ForegroundWindowWatcher : IDisposable
 {
     private const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
     private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
-    private const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
     private const uint WM_QUIT = 0x0012;
 
@@ -134,7 +133,7 @@ public sealed class ForegroundWindowWatcher : IDisposable
             _winEventCallback,
             0,
             0,
-            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            WINEVENT_OUTOFCONTEXT);
 
         _startedEvent.Set();
 

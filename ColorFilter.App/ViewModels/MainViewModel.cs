@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using System.Collections.ObjectModel;
 using System.Diagnostics.Contracts;
 using System.Windows;
+using ColorFilter.App.Services;
 
 namespace ColorFilter.App.ViewModels;
 
@@ -45,6 +46,8 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _minimizeToTray;
+    [ObservableProperty]
+    private bool _startWithWindows;
 
     [ObservableProperty]
     private bool _isGameActive;
@@ -57,6 +60,7 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private string _previewButtonText = "Test Selected Profile";
+    private readonly StartupService _startupService = new();
 
     public MainViewModel(
         AppConfig config,
@@ -77,6 +81,7 @@ public partial class MainViewModel : ObservableObject
         _isLoadingProfile = true;
         AutoSwitch = _config.AutoSwitch;
         MinimizeToTray = _config.MinimizeToTray;
+        StartWithWindows = _startupService.IsEnabled();
         SelectedProfileName = _config.Profiles.ContainsKey(_config.SelectedProfile)
             ? _config.SelectedProfile
             : ProfileNames.FirstOrDefault() ?? string.Empty;
@@ -120,7 +125,7 @@ public partial class MainViewModel : ObservableObject
 
     private void OnEngineProfileStateChanged(bool isGameActive, string? profileName)
     {
-        Application.Current?.Dispatcher.Invoke(() =>
+        Application.Current?.Dispatcher.BeginInvoke(() =>
         {
             UpdateActiveState(isGameActive, profileName);
 
@@ -226,6 +231,12 @@ public partial class MainViewModel : ObservableObject
         _configService.Save(_config);
     }
 
+    partial void OnStartWithWindowsChanged(bool value)
+    {
+        if (_isLoadingProfile) return;
+        _startupService.SetEnabled(value);
+    }
+
     private void SaveAndLiveRefresh()
     {
         _configService.Save(_config);
@@ -262,5 +273,69 @@ public partial class MainViewModel : ObservableObject
         _isLoadingProfile = false;
 
         SaveAndLiveRefresh();
+    }
+
+    public bool CanDeleteSelectedProfile => ProfileNames.Count > 1;
+
+    public void AddProfile(string name)
+    {
+        string trimmed = name.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed)) return;
+
+        if (!_config.Profiles.ContainsKey(trimmed))
+        {
+            _config.Profiles[trimmed] = new ColorProfile
+            {
+                ProcessName = string.Empty,
+                Brightness = 50,
+                Contrast = 50,
+                Gamma = 1.25,
+                Vibrance = 75,
+                Hue = 0
+            };
+            ProfileNames.Add(trimmed);
+            DeleteSelectedProfileCommand.NotifyCanExecuteChanged();
+        }
+
+        SelectedProfileName = trimmed;
+        _configService.Save(_config);
+        UpdateSubStatus();
+    }
+
+    public void SetTargetExecutable(string exeName)
+    {
+        string cleaned = exeName.Trim();
+        if (!string.IsNullOrEmpty(cleaned) && !cleaned.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            cleaned += ".exe";
+        }
+
+        ProcessName = cleaned;
+    }
+
+    [RelayCommand(CanExecute = nameof(CanDeleteSelectedProfile))]
+    private void DeleteSelectedProfile()
+    {
+        if (ProfileNames.Count <= 1 || string.IsNullOrEmpty(SelectedProfileName))
+            return;
+
+        string toDelete = SelectedProfileName;
+        bool wasActive = IsGameActive &&
+                         string.Equals(_engine.ActiveProfileName, toDelete, StringComparison.OrdinalIgnoreCase);
+
+        _config.Profiles.Remove(toDelete);
+        ProfileNames.Remove(toDelete);
+
+        string nextProfile = ProfileNames[0];
+        SelectedProfileName = nextProfile;
+        _configService.Save(_config);
+
+        UpdateSubStatus();
+        DeleteSelectedProfileCommand.NotifyCanExecuteChanged();
+
+        if (wasActive)
+        {
+            _engine.RestoreNormal();
+        }
     }
 }

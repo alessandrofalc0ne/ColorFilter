@@ -49,14 +49,21 @@ public sealed class ColorEngineService : IDisposable
 
     public void EnableManualPreview(string profileName)
     {
+        bool applied = false;
+
         lock (_stateLock)
         {
-            if (!_config.Profiles.TryGetValue(profileName, out var profile))
-                return;
+            if (_config.Profiles.TryGetValue(profileName, out var profile))
+            {
+                CancelPendingReapply();
+                _manualOverride = true;
+                _displayService.ApplyGameProfile(profileName, profile);
+                applied = true;
+            }
+        }
 
-            CancelPendingReapply();
-            _manualOverride = true;
-            _displayService.ApplyGameProfile(profileName, profile);
+        if (applied)
+        {
             ProfileStateChanged?.Invoke(true, profileName);
         }
     }
@@ -68,12 +75,17 @@ public sealed class ColorEngineService : IDisposable
             CancelPendingReapply();
             _manualOverride = false;
             _displayService.ApplyNormalProfile(_config.NormalProfile);
-            ProfileStateChanged?.Invoke(false, null);
         }
+
+        ProfileStateChanged?.Invoke(false, null);
     }
 
     private void OnForegroundProcessChanged(string? exeName)
     {
+        bool shouldNotify = false;
+        bool notifyIsGame = false;
+        string? notifyProfileName = null;
+
         lock (_stateLock)
         {
             if (!_config.AutoSwitch || _manualOverride)
@@ -87,16 +99,26 @@ public sealed class ColorEngineService : IDisposable
                     return;
 
                 _displayService.ApplyGameProfile(match.Name, match.Profile);
-                ProfileStateChanged?.Invoke(true, match.Name);
-
                 ScheduleDelayedReapply(match.Name, match.Profile);
+
+                shouldNotify = true;
+                notifyIsGame = true;
+                notifyProfileName = match.Name;
             }
             else if (_displayService.IsGameProfileActive)
             {
                 CancelPendingReapply();
                 _displayService.ApplyNormalProfile(_config.NormalProfile);
-                ProfileStateChanged?.Invoke(false, null);
+
+                shouldNotify = true;
+                notifyIsGame = false;
+                notifyProfileName = null;
             }
+        }
+
+        if (shouldNotify)
+        {
+            ProfileStateChanged?.Invoke(notifyIsGame, notifyProfileName);
         }
     }
 

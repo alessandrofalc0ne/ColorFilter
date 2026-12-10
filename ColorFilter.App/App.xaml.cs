@@ -137,7 +137,7 @@ public partial class App : Application
 
     private void OnProfileStateChanged(bool isGameActive, string? profileName)
     {
-        Dispatcher.Invoke(() =>
+        Dispatcher.BeginInvoke(() =>
         {
             if (_trayIcon == null) return;
 
