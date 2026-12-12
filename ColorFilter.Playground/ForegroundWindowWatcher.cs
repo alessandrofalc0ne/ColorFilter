@@ -2,11 +2,17 @@
 
 namespace ColorFilter.Playground;
 
+/// <summary>
+/// Describes the currently focused window's executable and the Windows display hosting it.
+/// </summary>
+public readonly record struct ForegroundWindowInfo(string? ExecutableName, string? MonitorName);
+
 public sealed class ForegroundWindowWatcher : IDisposable
 {
     private const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
     private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    private const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
     private const uint WM_QUIT = 0x0012;
 
     private delegate void WinEventDelegate(
@@ -36,6 +42,26 @@ public sealed class ForegroundWindowWatcher : IDisposable
         public POINT Pt;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct MONITORINFOEX
+    {
+        public int Size;
+        public RECT Monitor;
+        public RECT WorkArea;
+        public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string DeviceName;
+    }
+
     [DllImport("user32.dll")]
     private static extern IntPtr SetWinEventHook(
         uint eventMin,
@@ -55,6 +81,13 @@ public sealed class ForegroundWindowWatcher : IDisposable
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFOEX lpmi);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr OpenProcess(
@@ -91,7 +124,6 @@ public sealed class ForegroundWindowWatcher : IDisposable
     [DllImport("user32.dll")]
     private static extern IntPtr DispatchMessage(ref MSG lpMsg);
 
-    // Keep a class-level reference so the Garbage Collector never collects the unmanaged callback
     private readonly WinEventDelegate _winEventCallback;
     private readonly ManualResetEventSlim _startedEvent = new(false);
 
@@ -100,9 +132,9 @@ public sealed class ForegroundWindowWatcher : IDisposable
     private bool _disposed;
 
     /// <summary>
-    /// Fired whenever the active foreground window changes. Passes the executable file name (e.g., "cs2.exe").
+    /// Fired whenever the active foreground window changes.
     /// </summary>
-    public event Action<string?>? ForegroundProcessChanged;
+    public event Action<ForegroundWindowInfo>? ForegroundWindowChanged;
 
     public ForegroundWindowWatcher()
     {
@@ -137,14 +169,12 @@ public sealed class ForegroundWindowWatcher : IDisposable
 
         _startedEvent.Set();
 
-        // Evaluate the window that is already focused at startup
         IntPtr initialHwnd = GetForegroundWindow();
         if (initialHwnd != IntPtr.Zero)
         {
-            ForegroundProcessChanged?.Invoke(GetExecutableNameFromWindow(initialHwnd));
+            ForegroundWindowChanged?.Invoke(InspectWindow(initialHwnd));
         }
 
-        // Blocks at 0% CPU until Windows posts a window event or WM_QUIT
         while (GetMessage(out MSG msg, IntPtr.Zero, 0, 0) > 0)
         {
             TranslateMessage(ref msg);
@@ -168,8 +198,23 @@ public sealed class ForegroundWindowWatcher : IDisposable
     {
         if (hwnd == IntPtr.Zero) return;
 
+        ForegroundWindowChanged?.Invoke(InspectWindow(hwnd));
+    }
+
+    private static ForegroundWindowInfo InspectWindow(IntPtr hwnd)
+    {
         string? exeName = GetExecutableNameFromWindow(hwnd);
-        ForegroundProcessChanged?.Invoke(exeName);
+        string? monitorName = GetMonitorNameFromWindow(hwnd);
+        return new ForegroundWindowInfo(exeName, monitorName);
+    }
+
+    private static string? GetMonitorNameFromWindow(IntPtr hwnd)
+    {
+        IntPtr hMonitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if (hMonitor == IntPtr.Zero) return null;
+
+        var info = new MONITORINFOEX { Size = Marshal.SizeOf<MONITORINFOEX>() };
+        return GetMonitorInfo(hMonitor, ref info) ? info.DeviceName : null;
     }
 
     private static string? GetExecutableNameFromWindow(IntPtr hwnd)

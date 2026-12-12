@@ -10,8 +10,30 @@ public sealed class ColorEngineService : IDisposable
     private CancellationTokenSource? _reapplyCts;
     private bool _manualOverride;
 
+    /// <summary>
+    /// Raised whenever the active color profile changes (e.g., to update UI or Tray icon).
+    /// </summary>
+    public event Action<bool, string?>? ProfileStateChanged;
+
     public bool IsGameProfileActive => _displayService.IsGameProfileActive;
     public string? ActiveProfileName => _displayService.ActiveProfileName;
+
+    public ColorEngineService(
+        AppConfig config,
+        DisplayService displayService,
+        ForegroundWindowWatcher watcher)
+    {
+        _config = config;
+        _displayService = displayService;
+        _watcher = watcher;
+
+        _watcher.ForegroundWindowChanged += OnForegroundWindowChanged;
+    }
+
+    public void Start()
+    {
+        _watcher.Start();
+    }
 
     /// <summary>
     /// Re-applies the profile immediately if it is currently active (used for live slider adjustments).
@@ -24,27 +46,9 @@ public sealed class ColorEngineService : IDisposable
                 string.Equals(_displayService.ActiveProfileName, profileName, StringComparison.OrdinalIgnoreCase) &&
                 _config.Profiles.TryGetValue(profileName, out var profile))
             {
-                _displayService.ApplyGameProfile(profileName, profile);
+                _displayService.ApplyGameProfile(profileName, profile, _displayService.ActiveTargetMonitor);
             }
         }
-    }
-    public event Action<bool, string?>? ProfileStateChanged;
-
-    public ColorEngineService(
-        AppConfig config,
-        DisplayService displayService,
-        ForegroundWindowWatcher watcher)
-    {
-        _config = config;
-        _displayService = displayService;
-        _watcher = watcher;
-
-        _watcher.ForegroundProcessChanged += OnForegroundProcessChanged;
-    }
-
-    public void Start()
-    {
-        _watcher.Start();
     }
 
     public void EnableManualPreview(string profileName)
@@ -57,7 +61,8 @@ public sealed class ColorEngineService : IDisposable
             {
                 CancelPendingReapply();
                 _manualOverride = true;
-                _displayService.ApplyGameProfile(profileName, profile);
+                // Manual preview applies across all displays so the user sees it immediately
+                _displayService.ApplyGameProfile(profileName, profile, targetMonitor: null);
                 applied = true;
             }
         }
@@ -80,7 +85,7 @@ public sealed class ColorEngineService : IDisposable
         ProfileStateChanged?.Invoke(false, null);
     }
 
-    private void OnForegroundProcessChanged(string? exeName)
+    private void OnForegroundWindowChanged(ForegroundWindowInfo windowInfo)
     {
         bool shouldNotify = false;
         bool notifyIsGame = false;
@@ -91,15 +96,22 @@ public sealed class ColorEngineService : IDisposable
             if (!_config.AutoSwitch || _manualOverride)
                 return;
 
-            var matchedEntry = FindMatchingProfile(exeName);
+            var matchedEntry = FindMatchingProfile(windowInfo.ExecutableName);
 
             if (matchedEntry is { } match)
             {
-                if (_displayService.IsGameProfileActive && _displayService.ActiveProfileName == match.Name)
+                bool sameProfile = _displayService.IsGameProfileActive &&
+                                   _displayService.ActiveProfileName == match.Name;
+                bool sameMonitor = string.Equals(
+                    _displayService.ActiveTargetMonitor,
+                    windowInfo.MonitorName,
+                    StringComparison.OrdinalIgnoreCase);
+
+                if (sameProfile && sameMonitor)
                     return;
 
-                _displayService.ApplyGameProfile(match.Name, match.Profile);
-                ScheduleDelayedReapply(match.Name, match.Profile);
+                _displayService.ApplyGameProfile(match.Name, match.Profile, windowInfo.MonitorName);
+                ScheduleDelayedReapply(match.Name, match.Profile, windowInfo.MonitorName);
 
                 shouldNotify = true;
                 notifyIsGame = true;
@@ -127,7 +139,6 @@ public sealed class ColorEngineService : IDisposable
         if (string.IsNullOrWhiteSpace(exeName))
             return null;
 
-        // Prioritize the currently selected profile if multiple entries share the same .exe
         if (_config.Profiles.TryGetValue(_config.SelectedProfile, out var selected) &&
             string.Equals(selected.ProcessName.Trim(), exeName, StringComparison.OrdinalIgnoreCase))
         {
@@ -145,14 +156,13 @@ public sealed class ColorEngineService : IDisposable
         return null;
     }
 
-    private void ScheduleDelayedReapply(string profileName, ColorProfile profile)
+    private void ScheduleDelayedReapply(string profileName, ColorProfile profile, string? targetMonitor)
     {
         CancelPendingReapply();
 
         var cts = new CancellationTokenSource();
         _reapplyCts = cts;
 
-        // Re-applies gamma/vibrance after 5 seconds because DirectX/Vulkan games often reset LUTs on focus
         _ = Task.Run(async () =>
         {
             try
@@ -163,15 +173,16 @@ public sealed class ColorEngineService : IDisposable
                 {
                     if (!cts.Token.IsCancellationRequested &&
                         _displayService.IsGameProfileActive &&
-                        _displayService.ActiveProfileName == profileName)
+                        _displayService.ActiveProfileName == profileName &&
+                        string.Equals(_displayService.ActiveTargetMonitor, targetMonitor, StringComparison.OrdinalIgnoreCase))
                     {
-                        _displayService.ApplyGameProfile(profileName, profile);
+                        _displayService.ApplyGameProfile(profileName, profile, targetMonitor);
                     }
                 }
             }
             catch (TaskCanceledException)
             {
-                // Expected when the user Alt+Tabs away before 5 seconds elapse
+                // Expected when focus leaves the game before 5 seconds elapse
             }
         }, cts.Token);
     }
@@ -185,7 +196,7 @@ public sealed class ColorEngineService : IDisposable
 
     public void Dispose()
     {
-        _watcher.ForegroundProcessChanged -= OnForegroundProcessChanged;
+        _watcher.ForegroundWindowChanged -= OnForegroundWindowChanged;
         CancelPendingReapply();
         _displayService.ApplyNormalProfile(_config.NormalProfile);
     }
