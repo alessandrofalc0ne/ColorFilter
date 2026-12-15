@@ -164,20 +164,57 @@ public partial class App : Application
     {
         const int size = 32;
 
-        Color fillColor = isGameActive
-            ? Color.FromRgb(16, 185, 129)
-            : Color.FromRgb(156, 163, 175);
+        // Load Assets/app.ico embedded as a WPF Resource
+        var iconUri = new Uri("pack://application:,,,/Assets/app.ico", UriKind.Absolute);
+        var resourceInfo = Application.GetResourceStream(iconUri);
 
-        var brush = new SolidColorBrush(fillColor);
-        var pen = new Pen(new SolidColorBrush(Color.FromRgb(17, 24, 39)), 2.5);
-        brush.Freeze();
-        pen.Freeze();
+        BitmapSource? baseIcon = null;
+        if (resourceInfo != null)
+        {
+            using Stream iconStream = resourceInfo.Stream;
+            var decoder = new IconBitmapDecoder(
+                iconStream,
+                BitmapCreateOptions.PreservePixelFormat,
+                BitmapCacheOption.OnLoad);
 
-        // Render vector circle to a 32x32 bitmap
+            // Select the frame closest to 32x32 for crisp tray rendering
+            baseIcon = decoder.Frames
+                .OrderBy(frame => Math.Abs(frame.PixelWidth - size))
+                .FirstOrDefault();
+        }
+
         var visual = new DrawingVisual();
         using (DrawingContext dc = visual.RenderOpen())
         {
-            dc.DrawEllipse(brush, pen, new Point(size / 2.0, size / 2.0), 12, 12);
+            if (baseIcon != null)
+            {
+                dc.DrawImage(baseIcon, new Rect(0, 0, size, size));
+
+                // Draw a small emerald status badge in the bottom-right corner when a game profile is active
+                if (isGameActive)
+                {
+                    var badgeBrush = new SolidColorBrush(Color.FromRgb(16, 185, 129));
+                    var badgePen = new Pen(new SolidColorBrush(Color.FromRgb(17, 24, 39)), 2.0);
+                    badgeBrush.Freeze();
+                    badgePen.Freeze();
+
+                    dc.DrawEllipse(badgeBrush, badgePen, new Point(size - 7, size - 7), 6, 6);
+                }
+            }
+            else
+            {
+                // Fallback circle if Assets/app.ico is missing from Resources
+                Color fillColor = isGameActive
+                    ? Color.FromRgb(16, 185, 129)
+                    : Color.FromRgb(156, 163, 175);
+
+                var brush = new SolidColorBrush(fillColor);
+                var pen = new Pen(new SolidColorBrush(Color.FromRgb(17, 24, 39)), 2.5);
+                brush.Freeze();
+                pen.Freeze();
+
+                dc.DrawEllipse(brush, pen, new Point(size / 2.0, size / 2.0), 12, 12);
+            }
         }
 
         var renderBitmap = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);

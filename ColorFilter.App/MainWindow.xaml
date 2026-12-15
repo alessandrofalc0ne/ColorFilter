@@ -8,7 +8,8 @@
                  ResizeMode="CanMinimize"
                  WindowStartupLocation="CenterScreen"
                  ExtendsContentIntoTitleBar="True"
-                 WindowBackdropType="Mica">
+                 WindowBackdropType="Mica"
+                 Icon="Assets/app.ico">
 
     <Grid>
         <Grid.RowDefinitions>

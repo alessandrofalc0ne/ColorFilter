@@ -11,11 +11,26 @@
   </ItemGroup>
 
   <PropertyGroup>
+	<ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
+	  <AssemblyName>ColorFilter</AssemblyName>
+	  <Version>1.0.0</Version>
+	  <Product>ColorFilter</Product>
+	  <Description>Automatic per-monitor NVIDIA and Windows color profile switcher for games</Description>
+	  <Company>ColorFilter</Company>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+	  <!-- Strip debug symbol (.pdb) files from release output -->
+	  <DebugType>none</DebugType>
+	  <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+	<ItemGroup>
+		<Resource Include="Assets\app.ico" />
+	</ItemGroup>
 </Project>
