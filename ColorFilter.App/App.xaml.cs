@@ -1,4 +1,5 @@
-﻿using ColorFilter.Playground;
+﻿using ColorFilter.App.ViewModels;
+using ColorFilter.Playground;
 using H.NotifyIcon;
 using Microsoft.Win32;
 using System.IO;
@@ -6,7 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using ColorFilter.App.ViewModels;
+using Velopack;
 
 namespace ColorFilter.App;
 
@@ -31,6 +32,41 @@ public partial class App : Application
     private MainWindow? _mainWindow;
     private MainViewModel? _mainViewModel;
     private bool _isCleanedUp;
+
+    [STAThread]
+    public static void Main(string[] args)
+    {
+        VelopackApp.Build()
+            .OnBeforeUninstallFastCallback(_ => new Services.StartupService().SetEnabled(false))
+            .Run();
+
+        var app = new App();
+        app.InitializeComponent();
+        app.Run();
+    }
+
+    private async Task CheckForUpdatesInBackgroundAsync()
+    {
+        var updateService = new Services.UpdateService();
+        var pendingUpdate = await updateService.CheckAndDownloadAsync();
+
+        if (pendingUpdate != null && _trayIcon?.ContextMenu != null)
+        {
+            await Dispatcher.InvokeAsync(() =>
+            {
+                var updateItem = new MenuItem
+                {
+                    Header = $"Update to v{pendingUpdate.TargetFullRelease.Version} (Restart)",
+                    FontWeight = FontWeights.Bold
+                };
+                updateItem.Click += (_, _) =>
+                    updateService.ApplyAndRestart(pendingUpdate, CleanupAndRestoreDisplay);
+
+                _trayIcon.ContextMenu.Items.Insert(0, updateItem);
+                _trayIcon.ContextMenu.Items.Insert(1, new Separator());
+            });
+        }
+    }
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -69,6 +105,8 @@ public partial class App : Application
         {
             ShowMainWindow();
         }
+
+        _ = CheckForUpdatesInBackgroundAsync();
     }
 
     private static void SignalExistingInstance()
